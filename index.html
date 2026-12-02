@@ -18,7 +18,7 @@ header h1{font-size:1.15rem;margin:0 auto 0 0;font-weight:400;letter-spacing:.04
 button,select{font:inherit;font-size:.85rem;color:var(--paper);background:var(--accent);border:2px solid var(--accent);border-radius:3px;padding:.3rem .7rem;cursor:pointer}
 button.ghost,select{background:transparent;color:var(--ui);border-color:var(--ui)}
 button[aria-pressed="true"]{background:var(--accent);color:var(--paper);border-color:var(--accent)}
-button:focus-visible,select:focus-visible,#page:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 select option{color:#222;background:#fff}
 #status{font-size:.8rem;opacity:.8;min-width:5.5rem}
 main{flex:1;display:flex;min-height:0}
@@ -129,6 +129,7 @@ body.locked>header,body.locked>main,body.locked>#foot{visibility:hidden}
 .demo{font-size:.76rem;background:#efe0bf;border:1px dashed #8a5a34;padding:.5rem .6rem;margin-top:.9rem;line-height:1.5}
 @media(max-width:820px){.room{--w:min(400px,90vw)}.book,.book.open{transform:translate(calc(var(--w)*-.5),-50%)}}
 @media(prefers-reduced-motion:reduce){.book,.cover{transition-duration:.01s}}
+#page:focus,#page:focus-visible{outline:none;box-shadow:none}
 </style>
 </head>
 <body class="locked">
@@ -148,6 +149,7 @@ body.locked>header,body.locked>main,body.locked>#foot{visibility:hidden}
   <button id="newBtn" class="ghost" title="Start a new blank document">New</button>
   <button id="saveBtn" title="Save (Ctrl+S)">Save</button>
   <button id="delBtn" class="ghost" title="Delete this document">Delete</button>
+  <button id="exportBtn" class="ghost" title="Download this document as a Word file">Export .docx</button>
   <button id="strikeBtn" class="ghost" aria-pressed="false" title="When on, Backspace crosses out text instead of erasing it">Backspace: erase</button>
   <button id="strikeSel" class="ghost" title="Cross out the selected text">Cross out selection</button>
   <button id="soundBtn" class="ghost" aria-pressed="true">Sound: on</button>
@@ -189,7 +191,7 @@ body.locked>header,body.locked>main,body.locked>#foot{visibility:hidden}
 <div id="foot"><span id="wc">0 words</span><span>Start a line with # to make a heading you can jump to (## for a sub-heading).</span></div>
 
 <script>
-function boot(userKey){
+function boot(userKey,sync){
 const $=id=>document.getElementById(id);
 const page=$('page'),scroller=$('scroller');
 const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},
@@ -277,6 +279,7 @@ function save(){
   if(i>=0)docs[i]=rec;else docs.unshift(rec);
   curId=rec.id;
   if(saveAll()){isDirty=false;setStatus('Saved')}else setStatus('Could not save (storage blocked)');
+  if(sync)sync.put(rec).then(()=>{if(!isDirty)setStatus('Saved · synced')}).catch(()=>setStatus('Saved here, sync failed'));
   refresh();
 }
 function load(id){
@@ -287,7 +290,7 @@ function load(id){
 function del(){
   const name=curId?titleOf():'this unsaved draft';
   if(!confirm('Delete "'+name+'"? This cannot be undone.'))return;
-  docs=docs.filter(d=>d.id!==curId);saveAll();
+  const gone=curId;docs=docs.filter(d=>d.id!==curId);saveAll();if(sync&&gone)sync.remove(gone).catch(()=>{});
   curId=null;blank();isDirty=false;setStatus('Deleted');refresh();page.focus();
 }
 function fresh(){
@@ -464,6 +467,89 @@ $('outBtn').onclick=async()=>{
   if(isDirty&&!confirm('You have unsaved changes. Sign out anyway?'))return;
   isDirty=false;await window.__auth.signOut();location.reload();
 };
+/* ---------- cross-device sync ---------- */
+if(sync){
+  let first=true;
+  sync.listen(list=>{
+    if(first){
+      first=false;
+      if(!store.get('tw_mig_'+userKey)){            // upload anything made before sync existed
+        const extra=docs.filter(d=>!list.some(x=>x.id===d.id));
+        extra.forEach(d=>sync.put(d).catch(()=>{}));
+        list=list.concat(extra);store.set('tw_mig_'+userKey,'1');
+      }
+    }
+    list.sort((a,b)=>(b.t||0)-(a.t||0));
+    const before=docs.find(d=>d.id===curId);
+    docs=list;saveAll();
+    const now=docs.find(d=>d.id===curId);
+    if(curId&&!now){curId=null;if(!isDirty){blank();}setStatus(isDirty?'Unsaved':'Deleted on another device')}
+    else if(now&&before&&(now.t||0)>(before.t||0)&&!isDirty){page.innerHTML=now.html;setStatus('Updated from another device')}
+    else if(!curId&&!isDirty&&docs.length&&!page.textContent.trim()){curId=docs[0].id;page.innerHTML=docs[0].html;setStatus('Synced')}
+    refresh();
+  },err=>setStatus('Sync off ('+(err&&err.code||'error')+')'));
+}
+
+/* ---------- export to .docx (no libraries) ---------- */
+const crcT=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+const crc32=b=>{let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=crcT[(c^b[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0};
+function makeZip(files){
+  const enc=new TextEncoder(),parts=[],cd=[];let off=0;
+  files.forEach(f=>{
+    const nm=enc.encode(f.name),data=enc.encode(f.text),crc=crc32(data),sz=data.length;
+    const h=new DataView(new ArrayBuffer(30));
+    h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint16(12,0x21,true);
+    h.setUint32(14,crc,true);h.setUint32(18,sz,true);h.setUint32(22,sz,true);h.setUint16(26,nm.length,true);
+    parts.push(new Uint8Array(h.buffer),nm,data);
+    const c=new DataView(new ArrayBuffer(46));
+    c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x0800,true);c.setUint16(14,0x21,true);
+    c.setUint32(16,crc,true);c.setUint32(20,sz,true);c.setUint32(24,sz,true);c.setUint16(28,nm.length,true);c.setUint32(42,off,true);
+    cd.push(new Uint8Array(c.buffer),nm);off+=30+nm.length+sz;
+  });
+  const size=cd.reduce((a,b)=>a+b.length,0),e=new DataView(new ArrayBuffer(22));
+  e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,size,true);e.setUint32(16,off,true);
+  return new Blob([...parts,...cd,new Uint8Array(e.buffer)],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
+}
+const xe=t=>t.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'');
+function docxBody(){
+  const out=[];
+  Array.from(page.children).forEach(block=>{
+    const runs=[];
+    (function walk(n,st){
+      if(n.nodeType===3){if(n.nodeValue)runs.push({t:n.nodeValue.replace(/\u00a0/g,' '),s:st})}
+      else if(n.nodeName==='BR'){runs.push({br:1})}
+      else n.childNodes.forEach(c=>walk(c,st||n.nodeName==='S'||n.nodeName==='STRIKE'));
+    })(block,false);
+    const txt=runs.map(r=>r.t||'').join('');
+    const m=txt.match(/^(#{1,3})[ \t]*/);let lvl=0,strip=0;
+    if(m){lvl=m[1].length;strip=m[0].length}
+    let xml='';
+    runs.forEach(r=>{
+      if(r.br){xml+='<w:r><w:br/></w:r>';return}
+      let t=r.t;if(strip>0){const k=Math.min(strip,t.length);t=t.slice(k);strip-=k}
+      if(!t)return;
+      const sz=lvl?[0,32,28,26][lvl]:24;
+      xml+='<w:r><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New" w:cs="Courier New"/>'+(lvl?'<w:b/>':'')+(r.s?'<w:strike/>':'')+'<w:sz w:val="'+sz+'"/></w:rPr><w:t xml:space="preserve">'+xe(t)+'</w:t></w:r>';
+    });
+    out.push('<w:p><w:pPr><w:spacing w:before="'+(lvl?240:0)+'" w:after="0" w:line="360" w:lineRule="auto"/></w:pPr>'+xml+'</w:p>');
+  });
+  return out.join('');
+}
+$('exportBtn').onclick=()=>{
+  const W='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const blob=makeZip([
+    {name:'[Content_Types].xml',text:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'},
+    {name:'_rels/.rels',text:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'},
+    {name:'word/document.xml',text:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="'+W+'"><w:body>'+docxBody()+'<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>'}
+  ]);
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download=(titleOf().replace(/[\\/:*?"<>|]+/g,'').trim()||'Untitled')+'.docx';
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+  setStatus('Exported');
+};
+
 /* ---------- startup ---------- */
 if(docs.length){curId=docs[0].id;page.innerHTML=docs[0].html;setStatus('Saved')}
 refresh();page.focus();
@@ -497,7 +583,8 @@ async function firebaseBackend(cfg){
   const B='https://www.gstatic.com/firebasejs/10.12.2/';
   const {initializeApp}=await import(B+'firebase-app.js');
   const A=await import(B+'firebase-auth.js');
-  const a=A.getAuth(initializeApp(cfg));
+  const app=initializeApp(cfg),a=A.getAuth(app);
+  let F=null,db=null;try{F=await import(B+'firebase-firestore.js');db=F.getFirestore(app)}catch(e){console.error('Firestore failed',e)}
   await new Promise(r=>{const u=A.onAuthStateChanged(a,()=>{u();r()})});
   return{demo:false,
     user(){const u=a.currentUser;return u?{email:u.email,id:u.uid,verified:u.emailVerified}:null},
@@ -506,7 +593,14 @@ async function firebaseBackend(cfg){
     async resend(){await A.sendEmailVerification(a.currentUser)},
     async check(){await a.currentUser.reload();return a.currentUser.emailVerified},
     async reset(e){await A.sendPasswordResetEmail(a,e)},
-    signOut(){return A.signOut(a)}};
+    signOut(){return A.signOut(a)},
+    sync(uid){
+      if(!db)return null;
+      const col=F.collection(db,'users',uid,'docs');
+      return{put:d=>F.setDoc(F.doc(col,d.id),{title:d.title,html:d.html,t:d.t}),
+             remove:id=>F.deleteDoc(F.doc(col,id)),
+             listen:(cb,err)=>F.onSnapshot(col,snap=>cb(snap.docs.map(x=>Object.assign({id:x.id},x.data()))),err)};
+    }};
 }
 function demoBackend(){
   const users=()=>{try{return JSON.parse(LS.get('tw_users')||'{}')}catch(e){return{}}};
@@ -531,6 +625,7 @@ const ERR={'auth/email-already-in-use':'That email already has an account. Try l
  'auth/user-not-found':'Email or password is incorrect.','auth/invalid-email':'That email address does not look right.',
  'auth/weak-password':'Use a password of at least 6 characters.','auth/too-many-requests':'Too many tries. Wait a minute and try again.',
  'auth/network-request-failed':'Network problem. Check your connection.','demo/no-reset':'Password reset needs real email, which demo mode does not have.'};
+ERR['auth/configuration-not-found']='Firebase Authentication is not set up yet. In Firebase: Build > Authentication > Get started, then enable Email/Password.';
 ERR['auth/operation-not-allowed']='Email/Password sign-in is switched off. In Firebase: Authentication > Sign-in method > Email/Password > Enable.';
 ERR['auth/unauthorized-domain']='This website address is not allowed yet. In Firebase: Authentication > Settings > Authorized domains > add this site (e.g. yourname.github.io).';
 ERR['auth/api-key-not-valid.-please-pass-a-valid-api-key.']='The Firebase API key is not valid.';
@@ -608,7 +703,7 @@ function enter(u){
   book.classList.remove('open');
   setTimeout(()=>{
     $('intro').classList.add('gone');document.body.classList.remove('locked');
-    boot(String(u.id).replace(/[^\w@.-]/g,'_'));
+    boot(String(u.id).replace(/[^\w@.-]/g,'_'),auth.sync?auth.sync(u.id):null);
     setTimeout(()=>{$('intro').style.display='none'},750);
   },1500);
 }
