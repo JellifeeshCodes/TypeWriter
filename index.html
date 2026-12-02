@@ -475,7 +475,15 @@ refresh();page.focus();
  3) Project settings -> Your apps -> Web app -> copy the config object and paste it below.
  Until FIREBASE_CONFIG is filled in, the page runs in DEMO mode (accounts stay in this browser and the
  "email" code is shown on screen; nothing is sent). */
-const FIREBASE_CONFIG=null;
+const FIREBASE_CONFIG={
+  apiKey:"AIzaSyBfFmz_dTW4tXHCo1DtWcBf31UVNqS1CJk",
+  authDomain:"typewriter-f9eab.firebaseapp.com",
+  projectId:"typewriter-f9eab",
+  storageBucket:"typewriter-f9eab.firebasestorage.app",
+  messagingSenderId:"59272639398",
+  appId:"1:59272639398:web:fecc9ccc90ecde4ff39567",
+  measurementId:"G-KNWP68Z3ZT"
+};
 /* e.g. {apiKey:"...",authDomain:"x.firebaseapp.com",projectId:"x",appId:"..."} */
 
 (async function(){
