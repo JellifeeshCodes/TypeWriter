@@ -95,11 +95,14 @@ body.locked>header,body.locked>main,body.locked>#foot{visibility:hidden}
 .room{position:absolute;left:50%;top:50%;perspective:2200px;--w:min(400px,43vw);--h:min(580px,84vh)}
 .book{position:relative;width:var(--w);height:var(--h);transform-style:preserve-3d;transform:translate(calc(var(--w)*-.5),-50%);transition:transform 1.6s cubic-bezier(.6,0,.2,1)}
 .book.open{transform:translate(0,-50%)}
-.page{position:absolute;inset:0;transform:translateZ(-1px);background:#f6ecd9;color:#3b2a1d;border-radius:2px 8px 8px 2px;padding:1.5rem 1.6rem;overflow:auto;
+.page{position:absolute;inset:0;background:#f6ecd9;color:#3b2a1d;border-radius:2px 8px 8px 2px;padding:1.5rem 1.6rem;overflow:auto;
   box-shadow:3px 0 0 #e9dcc3,6px 1px 0 #d8c8a8,9px 2px 0 #c9b690,0 24px 50px rgba(0,0,0,.55)}
 .book:not(.open) .page{pointer-events:none}
+.book.open .cover,.book.open .cover *{pointer-events:none}
+.cover{transform:translateZ(1px)}
+.book.open .cover{transform:translateZ(1px) rotateY(-180deg)}
 .cover{position:absolute;inset:0;transform-origin:left center;transform-style:preserve-3d;transition:transform 1.6s cubic-bezier(.6,0,.2,1);cursor:pointer}
-.book.open .cover{transform:rotateY(-180deg);cursor:default}
+.book.open .cover{cursor:default}
 .front,.back{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden}
 .front{border-radius:4px 10px 10px 4px;color:#e8c97a;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:.8rem;
   background:radial-gradient(rgba(0,0,0,.25) 1px,transparent 1.5px) 0 0/6px 6px,radial-gradient(rgba(255,255,255,.07) 1px,transparent 1.5px) 3px 3px/9px 9px,linear-gradient(135deg,#8a5a34,#5a3318 60%,#3f220f);
@@ -528,17 +531,20 @@ const ERR={'auth/email-already-in-use':'That email already has an account. Try l
  'auth/user-not-found':'Email or password is incorrect.','auth/invalid-email':'That email address does not look right.',
  'auth/weak-password':'Use a password of at least 6 characters.','auth/too-many-requests':'Too many tries. Wait a minute and try again.',
  'auth/network-request-failed':'Network problem. Check your connection.','demo/no-reset':'Password reset needs real email, which demo mode does not have.'};
-const friendly=e=>ERR[e&&e.code]||'Something went wrong. Please try again.';
+ERR['auth/operation-not-allowed']='Email/Password sign-in is switched off. In Firebase: Authentication > Sign-in method > Email/Password > Enable.';
+ERR['auth/unauthorized-domain']='This website address is not allowed yet. In Firebase: Authentication > Settings > Authorized domains > add this site (e.g. yourname.github.io).';
+ERR['auth/api-key-not-valid.-please-pass-a-valid-api-key.']='The Firebase API key is not valid.';
+const friendly=e=>ERR[e&&e.code]||('Something went wrong'+(e&&e.code?' ('+e.code+')':'')+'. Please try again.');
 
-let auth;
+let auth,loadErr=false;
 try{auth=FIREBASE_CONFIG?await firebaseBackend(FIREBASE_CONFIG):demoBackend()}
-catch(e){console.error(e);auth=demoBackend()}
+catch(e){console.error(e);loadErr=true;auth=demoBackend()}
 window.__auth=auth;
 
 const card=$('authCard'),book=$('book');
 let mode='login';
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const demoNote=()=>auth.demo?'<div class="demo"><b>Demo mode.</b> No email can be sent until Firebase is set up (see the top of this file). Accounts live only in this browser.</div>':'';
+const demoNote=()=>loadErr?'<div class="demo"><b>Could not load Firebase.</b> Check your internet connection or turn off any ad blocker, then refresh. Until then this is an offline demo and no real email is sent.</div>':auth.demo?'<div class="demo"><b>Demo mode.</b> No email can be sent until Firebase is set up (see the top of this file). Accounts live only in this browser.</div>':'';
 function msg(t,ok){const m=$('amsg');if(m){m.textContent=t;m.className='amsg'+(ok?' ok':'')}}
 function busy(b,on){if(b)b.disabled=on}
 
