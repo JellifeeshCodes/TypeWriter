@@ -138,6 +138,22 @@ body.locked>header,body.locked>main,body.locked>#foot{visibility:hidden}
 aside h2 .mini{float:right;margin:0}
 #page img{display:block;max-width:100%;height:auto;margin:.6rem auto;border:1px solid rgba(0,0,0,.18);box-shadow:0 2px 6px rgba(0,0,0,.2);cursor:default}
 #page b,#page strong{font-weight:700}
+body.focus>header,body.focus>#foot,body.focus aside{display:none}
+#focusbar{display:none;position:fixed;bottom:.9rem;left:50%;transform:translateX(-50%);z-index:30;gap:.7rem;align-items:center;flex-wrap:wrap;justify-content:center;
+  background:rgba(20,14,10,.84);color:#f4efe3;padding:.45rem 1rem;border-radius:999px;font-size:.9rem;box-shadow:0 4px 16px rgba(0,0,0,.4);opacity:.6;transition:opacity .25s;max-width:96vw}
+#focusbar:hover,#focusbar:focus-within{opacity:1}
+body.focus #focusbar{display:flex}
+#focusbar button{background:#f4efe3;color:#2b1d12;border-color:#f4efe3;padding:.1rem .6rem;font-size:.8rem}
+#focusbar button.ghost{background:transparent;color:#f4efe3;border-color:#f4efe3}
+#focusbar input{width:3.6rem;font:inherit;font-size:.85rem;background:transparent;color:#f4efe3;border:1px solid #f4efe3;border-radius:3px;padding:.1rem .3rem;text-align:center}
+#ftime{font-variant-numeric:tabular-nums;min-width:3.3rem;text-align:center;font-size:1.1rem}
+#ftime.done{animation:fblink 1s steps(2) infinite;color:#ffb36b}
+@keyframes fblink{50%{opacity:.25}}
+.storbar{height:9px;border:1px solid currentColor;border-radius:5px;overflow:hidden;margin:.2rem 0 .4rem}
+.storbar i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
+.storbar i.hot{background:#c0392b}
+#stortxt{font-size:.76rem;line-height:1.5}
+.storsm{font-size:.7rem;opacity:.7;margin:.2rem 0 0}
 </style>
 </head>
 <body class="locked">
@@ -165,6 +181,7 @@ aside h2 .mini{float:right;margin:0}
   <button id="strikeBtn" class="ghost" aria-pressed="false" title="When on, Backspace crosses out text instead of erasing it">Backspace: erase</button>
   <button id="strikeSel" class="ghost" title="Cross out the selected text">Cross out selection</button>
   <button id="soundBtn" class="ghost" aria-pressed="true">Sound: on</button>
+  <button id="focusBtn" class="ghost" title="Full screen with just your word count and a timer">Focus</button>
   <button id="outBtn" class="ghost" title="Sign out">Sign out</button>
   <button id="capBtn" class="ghost" title="Customise the carriage capsule and rail">Capsule</button>
   <label><span class="sr" style="position:absolute;left:-999px">Theme</span>
@@ -180,6 +197,10 @@ aside h2 .mini{float:right;margin:0}
     <h2>Recycling bin <button class="mini" id="emptyBin">Empty bin</button></h2>
     <p class="binnote"><b>Please note:</b> deleted documents stay in the recycling bin for 30 days. After 30 days they are permanently deleted and cannot be recovered, so restore anything you want to keep before then.</p>
     <ul id="bin"></ul>
+    <h2>Storage</h2>
+    <div class="storbar"><i id="storfill"></i></div>
+    <div id="stortxt"></div>
+    <p class="storsm">Includes everything in the recycling bin. Empty the bin to free up space.</p>
   </aside>
   <div id="stage">
   <div id="scroller">
@@ -203,7 +224,14 @@ aside h2 .mini{float:right;margin:0}
     <div class="swatches" id="swatches"></div>
   </div>
 </div>
-<div id="foot"><span id="wc">0 words</span><span>Start a line with # to make a heading you can jump to (## for a sub-heading).</span></div>
+<div id="foot"><span id="wc">0 words</span><span id="stor"></span><span>Start a line with # to make a heading you can jump to (## for a sub-heading).</span></div>
+
+<div id="focusbar" role="region" aria-label="Focus mode">
+  <span id="fwc">0 words</span><span aria-hidden="true">·</span>
+  <span id="ftime">25:00</span>
+  <input id="fmin" type="number" min="1" max="600" value="25" aria-label="Timer length in minutes"><span>min</span>
+  <button id="fgo">Start</button><button id="frst" class="ghost">Reset</button><button id="fexit" class="ghost" title="Leave focus mode (Esc)">Exit</button>
+</div>
 
 <script>
 function boot(userKey,sync){
@@ -278,6 +306,18 @@ $('strikeSel').onclick=()=>{page.focus();const s=getSelection();
 
 /* ---------- documents ---------- */
 let docs=[];try{docs=JSON.parse(store.get('tw_docs_'+userKey)||'[]')}catch(e){}
+/* storage accounting: 50 MB per signed-in account (change here); 5 MB when only saving on this device */
+const QUOTA=(sync?50:5)*1048576;
+const enc=new TextEncoder(),szc=new WeakMap();
+const dsz=d=>{let v=szc.get(d);if(v==null){v=enc.encode((d.title||'')+(d.html||'')).length+64;szc.set(d,v)}return v};
+const usedBytes=()=>docs.reduce((a,d)=>a+dsz(d),0);
+const fmtB=b=>b<1024?Math.max(0,Math.round(b))+' B':b<1048576?(b/1024).toFixed(b<102400?1:0)+' KB':(b/1048576).toFixed(1)+' MB';
+function updateStorage(){
+  const u=usedBytes(),left=Math.max(0,QUOTA-u),pct=Math.min(100,u/QUOTA*100);
+  $('storfill').style.width=pct+'%';$('storfill').classList.toggle('hot',pct>=90);
+  $('stortxt').textContent=(sync?'Account storage: ':'This device only: ')+fmtB(u)+' of '+fmtB(QUOTA)+' used · '+fmtB(left)+' left';
+  $('stor').textContent=fmtB(left)+' storage left';
+}
 let curId=null,isDirty=false;
 const status=$('status');
 function setStatus(t){status.textContent=t}
@@ -291,11 +331,17 @@ function saveAll(){return store.set('tw_docs_'+userKey,JSON.stringify(docs))}
 function save(){
   const rec={id:curId||('d'+Date.now()),title:titleOf(),html:cleanHTML(),t:Date.now()};
   rec.big=rec.html.length>900000;
+  const old=docs.find(d=>d.id===rec.id);
+  if(usedBytes()-(old?dsz(old):0)+enc.encode(rec.title+rec.html).length+64>QUOTA){
+    alert('Your storage is full, so this could not be saved.\n\nDelete documents or empty the recycling bin to free up space, or remove some images.');
+    setStatus('Not saved: storage full');return;
+  }
   const i=docs.findIndex(d=>d.id===rec.id);
   if(i>=0)docs[i]=rec;else docs.unshift(rec);
   curId=rec.id;
-  if(saveAll()){isDirty=false;setStatus('Saved')}else setStatus('Could not save (storage blocked)');
-  if(sync&&rec.big)setStatus('Saved here only: too large to sync (images). Try fewer or smaller images.');
+  const okLocal=saveAll();
+  if(okLocal||(sync&&!rec.big)){isDirty=false;setStatus('Saved')}else setStatus('Could not save: this browser\'s storage is full or blocked');
+  if(sync&&rec.big&&okLocal)setStatus('Saved here only: too large to sync (images). Try fewer or smaller images.');
   else if(sync)sync.put(rec).then(()=>{if(!isDirty)setStatus('Saved · synced')}).catch(()=>setStatus('Saved here, sync failed'));
   refresh();
 }
@@ -390,6 +436,8 @@ function refresh(){
   });
   const w=page.innerText.trim().split(/\s+/).filter(Boolean).length;
   $('wc').textContent=w+(w===1?' word':' words');
+  $('fwc').textContent=$('wc').textContent;
+  updateStorage();
 }
 function jump(el){
   el.scrollIntoView({block:'center',behavior:'smooth'});
@@ -788,6 +836,59 @@ $('emptyBin').onclick=()=>{
   const b=docs.filter(d=>d.deletedAt);
   if(b.length&&confirm('Permanently delete all '+b.length+' document(s) in the recycling bin? This cannot be undone.'))eraseForever(b);
 };
+/* ---------- focus mode ---------- */
+function focusPage(){
+  page.focus();
+  if(lastRange&&page.contains(lastRange.startContainer)){const sl=getSelection();sl.removeAllRanges();sl.addRange(lastRange)}
+}
+let fEnd=0,fLeft=0,fTick=null,fRun=false;
+$('fmin').value=store.get('tw_fmin')||25;
+const fmtT=sec=>{sec=Math.max(0,Math.ceil(sec));return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')};
+const fMinutes=()=>Math.min(600,Math.max(1,parseInt($('fmin').value)||25));
+const fShow=()=>{$('ftime').textContent=fmtT(fRun?(fEnd-Date.now())/1000:fLeft)};
+function fReset(){clearInterval(fTick);fRun=false;fLeft=fMinutes()*60;$('fgo').textContent='Start';$('ftime').classList.remove('done');fShow()}
+function fToggle(){
+  if(fRun){fLeft=(fEnd-Date.now())/1000;fRun=false;clearInterval(fTick);$('fgo').textContent='Resume';fShow()}
+  else{
+    if(fLeft<=0)fReset();
+    $('ftime').classList.remove('done');
+    fEnd=Date.now()+fLeft*1000;fRun=true;$('fgo').textContent='Pause';
+    fTick=setInterval(()=>{
+      if(fEnd-Date.now()<=0){
+        clearInterval(fTick);fRun=false;fLeft=0;$('ftime').textContent='0:00';$('ftime').classList.add('done');$('fgo').textContent='Start';
+        [0,700,1400].forEach(t=>setTimeout(bell,t));
+      }else fShow();
+    },250);
+    fShow();
+  }
+  focusPage();
+}
+$('fgo').onclick=fToggle;
+$('frst').onclick=()=>{fReset();focusPage()};
+$('fmin').onchange=()=>{$('fmin').value=fMinutes();store.set('tw_fmin',String(fMinutes()));if(!fRun)fReset()};
+async function enterFocus(){
+  document.body.classList.add('focus');
+  const el=document.documentElement,rf=el.requestFullscreen||el.webkitRequestFullscreen;
+  try{if(rf)await rf.call(el)}catch(e){}
+  fReset();refresh();
+  setTimeout(()=>{window.dispatchEvent(new Event('resize'));focusPage()},150);
+}
+function exitFocus(){
+  if(!document.body.classList.contains('focus'))return;
+  document.body.classList.remove('focus');
+  const fs=document.fullscreenElement||document.webkitFullscreenElement;
+  if(fs){try{(document.exitFullscreen||document.webkitExitFullscreen).call(document)}catch(e){}}
+  fReset();
+  setTimeout(()=>{window.dispatchEvent(new Event('resize'));focusPage()},150);
+}
+$('focusBtn').onclick=enterFocus;$('fexit').onclick=exitFocus;
+['fullscreenchange','webkitfullscreenchange'].forEach(ev=>document.addEventListener(ev,()=>{
+  if(!(document.fullscreenElement||document.webkitFullscreenElement))exitFocus();
+}));
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&document.body.classList.contains('focus')&&!(document.fullscreenElement||document.webkitFullscreenElement))exitFocus();
+});
+
 /* ---------- startup ---------- */
 purge();setInterval(purge,3600000);
 const first0=docs.find(d=>!d.deletedAt);
